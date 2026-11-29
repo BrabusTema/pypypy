@@ -77,6 +77,32 @@ async def balance(message: types.Message):
     bal = await get_user(message.from_user.id, message.from_user.username)
     await message.answer(f"💰 Ваш баланс: {bal} монет")
 
+@dp.message(Command("delete"))
+async def delete_media(message: types.Message):
+    # Проверяем, что команду пишет именно модератор
+    if message.from_user.id != MODERATOR_ID:
+        return await message.answer("У вас нет прав на это действие.")
+
+    # Получаем ID из команды (например, /delete 5)
+    args = message.text.split()
+    if len(args) != 2 or not args[1].isdigit():
+        return await message.answer("Использование: /delete <ID_фото>")
+
+    media_id = int(args[1])
+
+    async with aiosqlite.connect(DB_PATH) as db:
+        # Проверяем, есть ли такое фото
+        cur = await db.execute("SELECT id FROM media WHERE id=?", (media_id,))
+        if not await cur.fetchone():
+            return await message.answer("Фото с таким ID не найдено.")
+        
+        # Удаляем фото и все покупки этого фото
+        await db.execute("DELETE FROM media WHERE id=?", (media_id,))
+        await db.execute("DELETE FROM purchases WHERE media_id=?", (media_id,))
+        await db.commit()
+
+    await message.answer(f"✅ Фото #{media_id} удалено из каталога.")
+
 
 @dp.message(F.photo | F.video)
 async def submit_media(message: types.Message):
