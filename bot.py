@@ -392,45 +392,73 @@ async def reject(cb: types.CallbackQuery):
 
 # --- АДМИН-ПАНЕЛЬ (УДАЛЕНИЕ) ---
 # --- АДМИН-ПАНЕЛЬ (С ПРОСМОТРОМ) ---
+# --- АДМИН-ПАНЕЛЬ (С ЛИСТАНИЕМ) ---
 @dp.message(F.text == "⚙️ Админ-панель")
 async def admin_panel(message: types.Message):
     if message.from_user.id != MODERATOR_ID: return
+    # Начинаем с первой страницы
+    await show_admin_page(message.from_user.id, page=0)
+
+# Вспомогательная функция для отображения страницы
+async def show_admin_page(chat_id, page):
+    limit = 5
+    offset = page * limit
     
     async with db_pool.acquire() as conn:
-        # Берем последние 10 одобренных фото/видео
-        items = await conn.fetch("SELECT id, media_type, genre, file_id, author_id FROM media WHERE status='approved' ORDER BY id DESC LIMIT 10")
+        # Получаем общее количество для понимания, есть ли следующая страница
+        total = await conn.fetchval("SELECT COUNT(*) FROM media WHERE status='approved'")
+        # Получаем элементы для текущей страницы
+        items = await conn.fetch("SELECT id, media_type, genre, file_id FROM media WHERE status='approved' ORDER BY id DESC LIMIT $1 OFFSET $2", limit, offset)
     
-    if not items:
-        return await message.answer("Каталог пуст.")
+    if not items and page > 0:
+        return # Если пусто, ничего не делаем
     
-    await message.answer("🔍 Вот последние 10 единиц контента. Нажми 🗑 под тем, что хочешь удалить:")
+    # Кнопки листания (если есть следующая страница или предыдущая)
+    nav_buttons = []
+    if page > 0:
+        nav_buttons.append(InlineKeyboardButton(text="⬅️ Назад", callback_data=f"admin_page:{page-1}"))
+    if offset + limit < total:
+        nav_buttons.append(InlineKeyboardButton(text="Вперед ➡️", callback_data=f"admin_page:{page+1}"))
     
-    # Для каждого элемента отправляем отдельное сообщение с кнопкой
+    # Отправляем сообщение с навигацией (если нужно)
+    if nav_buttons:
+        await bot.send_message(chat_id, f"Страница {page+1} из {(total+limit-1)//limit}", reply_markup=InlineKeyboardMarkup(inline_keyboard=[nav_buttons]))
+    
+    # Отправляем сами элементы с кнопками удаления
     for item in items:
         genre_ru = "Мальчики" if item['genre'] == 'boys' else "Девочки"
-        caption = f"🆔 ID: {item['id']}\nТип: {item['media_type']}\nЖанр: {genre_ru}\nАвтор: {item['author_id']}"
+        caption = f"🆔 ID: {item['id']}\nТип: {item['media_type']}\nЖанр: {genre_ru}"
         
+        # Кнопка удаления
         kb = InlineKeyboardMarkup(inline_keyboard=[[
             InlineKeyboardButton(text="🗑 Удалить", callback_data=f"admin_delete:{item['id']}")
         ]])
         
         if item['media_type'] == 'photo':
-            await bot.send_photo(message.from_user.id, item['file_id'], caption=caption, reply_markup=kb)
+            await bot.send_photo(chat_id, item['file_id'], caption=caption, reply_markup=kb)
         else:
-            await bot.send_video(message.from_user.id, item['file_id'], caption=caption, reply_markup=kb)
+            await bot.send_video(chat_id, item['file_id'], caption=caption, reply_markup=kb)
 
+# Обработка листания
+@dp.callback_query(F.data.startswith("admin_page:"))
+async def admin_page_cb(cb: types.CallbackQuery):
+    if cb.from_user.id != MODERATOR_ID: return
+    page = int(cb.data.split(":")[1])
+    await cb.message.delete() # Удаляем старое сообщение с кнопками
+    await show_admin_page(cb.from_user.id, page)
+    await cb.answer()
+
+# Обработка удаления (остается такой же)
 @dp.callback_query(F.data.startswith("admin_delete:"))
 async def admin_delete(cb: types.CallbackQuery):
     if cb.from_user.id != MODERATOR_ID: return
     media_id = int(cb.data.split(":")[1])
     
     async with db_pool.acquire() as conn:
-        # Удаляем из базы данных
         await conn.execute("DELETE FROM media WHERE id=$1", media_id)
         await conn.execute("DELETE FROM purchases WHERE media_id=$1", media_id)
         
-    # Меняем сообщение, чтобы было понятно, что удалено
-    await cb.message.edit_caption(caption=f"❌ Контент #{media_id} БЫЛ УДАЛЕН из базы.", reply_markup=None)
+    await cb.message.edit_caption(caption=f"❌ Контент #{media_id} БЫЛ УДАЛЕН.", reply_markup=None)
     await cb.answer("Удалено!")
 
 async def main():
