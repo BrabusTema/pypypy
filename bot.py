@@ -129,9 +129,64 @@ async def support_send(message: types.Message, state: FSMContext):
             message.from_user.id, message.text
         )
     
-    admin_text = f"🆘 **Новое сообщение в поддержку** (Тикет #{ticket_id})\nОт: {message.from_user.id} (@{message.from_user.username})\n\nТекст: {message.text}"
-    await bot.send_message(MODERATOR_ID, admin_text, parse_mode="Markdown")
-    await message.answer("✅ Твой вопрос отправлен администратору.")
+    # Создаем кнопку для анонимного ответа
+    kb = InlineKeyboardMarkup(inline_keyboard=[[
+        InlineKeyboardButton(text="✍️ Ответить анонимно", callback_data=f"support_reply:{ticket_id}:{message.from_user.id}")
+    ]])
+    
+    admin_text = (
+        f"🆘 **Новое сообщение в поддержку** (Тикет #{ticket_id})\n"
+        f"От: {message.from_user.id} (@{message.from_user.username})\n\n"
+        f"Текст: {message.text}"
+    )
+    
+    # Отправляем тебе с кнопкой
+    await bot.send_message(MODERATOR_ID, admin_text, reply_markup=kb, parse_mode="Markdown")
+    
+    await message.answer("✅ Твой вопрос отправлен администратору. Ожидай ответа!")
+    await state.clear()
+
+# --- ОТВЕТ НА ТИКЕТ ПОДДЕРЖКИ (АНОНИМНО) ---
+@dp.callback_query(F.data.startswith("support_reply:"))
+async def support_reply_start(cb: types.CallbackQuery, state: FSMContext):
+    if cb.from_user.id != MODERATOR_ID: return
+    
+    parts = cb.data.split(":")
+    ticket_id = int(parts[1])
+    user_id = int(parts[2])
+    
+    await state.update_data(ticket_id=ticket_id, target_user=user_id)
+    await cb.message.answer(f"✍️ Напиши ответ пользователю {user_id} (он придет от имени Администрации):")
+    await state.set_state(AdminReplyForm.waiting_for_reply)
+    await cb.answer()
+
+# Ловим текст ответа от админа
+@dp.message(AdminReplyForm.waiting_for_reply)
+async def admin_reply_send(message: types.Message, state: FSMContext):
+    data = await state.get_data()
+    target_user = data['target_user']
+    
+    # Проверяем, откуда пришел ответ (из поддержки или из жалобы)
+    ticket_id = data.get('ticket_id')
+    report_id = data.get('report_id')
+    
+    try:
+        await bot.send_message(target_user, f"📩 **Ответ администрации:**\n\n{message.text}", parse_mode="Markdown")
+        await message.answer("✅ Ответ отправлен анонимно!")
+        
+        # Если это был тикет поддержки, можно обновить его статус в базе (если поле есть)
+        if ticket_id:
+            async with db_pool.acquire() as conn:
+                await conn.execute("UPDATE support_tickets SET status='closed' WHERE id=$1", ticket_id)
+                
+        # Если это была жалоба — обновляем её
+        elif report_id:
+            async with db_pool.acquire() as conn:
+                await conn.execute("UPDATE reports SET admin_reply=$1, status='closed' WHERE id=$2", message.text, report_id)
+                
+    except Exception as e:
+        await message.answer(f"❌ Ошибка: не удалось отправить. {e}")
+    
     await state.clear()
 
 @dp.message(F.reply_to_message)
