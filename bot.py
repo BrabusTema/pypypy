@@ -336,7 +336,65 @@ async def reject(cb: types.CallbackQuery):
 @dp.message(F.text == "⚙️ Админ-панель")
 async def admin_panel(message: types.Message):
     if message.from_user.id != MODERATOR_ID: return
-    await show_admin_page(message.from_user.id, page=0)
+    
+    kb = InlineKeyboardMarkup(inline_keyboard=[
+        [InlineKeyboardButton(text="🖼 Посмотреть и удалить", callback_data="admin_view")],
+        [InlineKeyboardButton(text="📥 Выгрузить новые фото", callback_data="admin_export")],
+        [InlineKeyboardButton(text="🔄 Сбросить историю выгрузки", callback_data="admin_reset_export")]
+    ])
+    await message.answer("⚙️ **Админ-панель**\nЧто будем делать?", reply_markup=kb, parse_mode="Markdown")
+
+@dp.callback_query(F.data == "admin_view")
+async def admin_view_cb(cb: types.CallbackQuery):
+    if cb.from_user.id != MODERATOR_ID: return
+    await cb.message.delete()
+    await show_admin_page(cb.from_user.id, page=0)
+    await cb.answer()
+
+@dp.callback_query(F.data == "admin_export")
+async def admin_export(cb: types.CallbackQuery):
+    if cb.from_user.id != MODERATOR_ID: return
+    
+    async with db_pool.acquire() as conn:
+        last_id_str = await conn.fetchval("SELECT value FROM bot_settings WHERE key='last_export_id'")
+        last_id = int(last_id_str) if last_id_str else 0
+        items = await conn.fetch("SELECT id, file_id, media_type FROM media WHERE status='approved' AND id > $1 ORDER BY id ASC", last_id)
+    
+    if not items:
+        return await cb.message.answer("📭 Новых файлов нет. Все уже выгружено!")
+    
+    await cb.message.answer(f"📥 Начинаю выгрузку {len(items)} новых файлов...")
+    max_id = last_id
+    
+    for item in items:
+        try:
+            caption = f"📦 Экспорт #{item['id']}"
+            if item['media_type'] == 'photo':
+                await bot.send_photo(cb.from_user.id, item['file_id'], caption=caption)
+            else:
+                await bot.send_video(cb.from_user.id, item['file_id'], caption=caption)
+            max_id = max(max_id, item['id'])
+            await asyncio.sleep(0.5) 
+        except Exception as e:
+            await cb.message.answer(f"❌ Ошибка #{item['id']}: {e}")
+    
+    async with db_pool.acquire() as conn:
+        await conn.execute(
+            "INSERT INTO bot_settings(key, value) VALUES('last_export_id', $1) ON CONFLICT (key) DO UPDATE SET value=$1",
+            str(max_id)
+        )
+    await cb.message.answer(f"✅ Выгрузка завершена! Последний ID: {max_id}")
+    await cb.answer()
+
+@dp.callback_query(F.data == "admin_reset_export")
+async def admin_reset_export(cb: types.CallbackQuery):
+    if cb.from_user.id != MODERATOR_ID: return
+    async with db_pool.acquire() as conn:
+        await conn.execute("DELETE FROM bot_settings WHERE key='last_export_id'")
+    await cb.message.answer("🔄 История выгрузки сброшена. Следующая выгрузка начнется с самого первого файла.")
+    await cb.answer()
+
+
 
 async def show_admin_page(chat_id, page):
     limit = 5
