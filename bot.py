@@ -461,6 +461,29 @@ async def admin_delete(cb: types.CallbackQuery):
     await cb.message.edit_caption(caption=f"❌ Контент #{media_id} БЫЛ УДАЛЕН.", reply_markup=None)
     await cb.answer("Удалено!")
 
+# --- СТАТИСТИКА ДЛЯ АДМИНА ---
+@dp.message(Command("stats"))
+async def show_stats(message: types.Message):
+    if message.from_user.id != MODERATOR_ID:
+        return await message.answer("У вас нет прав на эту команду.")
+    
+    async with db_pool.acquire() as conn:
+        total_users = await conn.fetchval("SELECT COUNT(*) FROM users")
+        # Активные за последние 7 дней (у кого есть дата регистрации в пределах 7 дней)
+        active_users = await conn.fetchval("SELECT COUNT(*) FROM users WHERE created_at > NOW() - INTERVAL '7 days'")
+        total_media = await conn.fetchval("SELECT COUNT(*) FROM media")
+        pending_media = await conn.fetchval("SELECT COUNT(*) FROM media WHERE status='pending'")
+    
+    text = (
+        "📊 **Статистика бота**\n\n"
+        f"👥 Всего пользователей: **{total_users}**\n"
+        f"🔥 Активных (7 дней): **{active_users}**\n"
+        f"🖼 Всего контента: **{total_media}**\n"
+        f"⏳ На модерации: **{pending_media}**\n"
+    )
+    
+    await message.answer(text, parse_mode="Markdown")
+
 async def main():
     await init_db()
     print("Бот запущен...")
