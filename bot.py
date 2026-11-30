@@ -42,7 +42,7 @@ async def init_db():
 async def get_user(tg_id, username, first_name):
     async with db_pool.acquire() as conn:
         await conn.execute(
-            "INSERT INTO users(tg_id, username, first_name, balance) VALUES($1, $2, $3, 10) ON CONFLICT (tg_id) DO UPDATE SET username=$2, first_name=$3",
+            "INSERT INTO users(tg_id, username, first_name) VALUES($1, $2, $3) ON CONFLICT (tg_id) DO UPDATE SET username=$2, first_name=$3",
             tg_id, username, first_name
         )
         return await conn.fetchrow("SELECT * FROM users WHERE tg_id=$1", tg_id)
