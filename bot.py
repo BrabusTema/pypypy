@@ -391,31 +391,47 @@ async def reject(cb: types.CallbackQuery):
     await cb.message.edit_caption(caption=f"❌ Заявка #{media_id} отклонена")
 
 # --- АДМИН-ПАНЕЛЬ (УДАЛЕНИЕ) ---
+# --- АДМИН-ПАНЕЛЬ (С ПРОСМОТРОМ) ---
 @dp.message(F.text == "⚙️ Админ-панель")
 async def admin_panel(message: types.Message):
     if message.from_user.id != MODERATOR_ID: return
     
     async with db_pool.acquire() as conn:
-        # Берем последние 10 одобренных фото
-        items = await conn.fetch("SELECT id, media_type, genre FROM media WHERE status='approved' ORDER BY id DESC LIMIT 10")
+        # Берем последние 10 одобренных фото/видео
+        items = await conn.fetch("SELECT id, media_type, genre, file_id, author_id FROM media WHERE status='approved' ORDER BY id DESC LIMIT 10")
     
     if not items:
         return await message.answer("Каталог пуст.")
     
-    kb = []
-    for item in items:
-        kb.append([InlineKeyboardButton(text=f"🗑 Удалить #{item['id']} ({item['genre']})", callback_data=f"admin_delete:{item['id']}")])
+    await message.answer("🔍 Вот последние 10 единиц контента. Нажми 🗑 под тем, что хочешь удалить:")
     
-    await message.answer("Выбери контент для удаления:", reply_markup=InlineKeyboardMarkup(inline_keyboard=kb))
+    # Для каждого элемента отправляем отдельное сообщение с кнопкой
+    for item in items:
+        genre_ru = "Мальчики" if item['genre'] == 'boys' else "Девочки"
+        caption = f"🆔 ID: {item['id']}\nТип: {item['media_type']}\nЖанр: {genre_ru}\nАвтор: {item['author_id']}"
+        
+        kb = InlineKeyboardMarkup(inline_keyboard=[[
+            InlineKeyboardButton(text="🗑 Удалить", callback_data=f"admin_delete:{item['id']}")
+        ]])
+        
+        if item['media_type'] == 'photo':
+            await bot.send_photo(message.from_user.id, item['file_id'], caption=caption, reply_markup=kb)
+        else:
+            await bot.send_video(message.from_user.id, item['file_id'], caption=caption, reply_markup=kb)
 
 @dp.callback_query(F.data.startswith("admin_delete:"))
 async def admin_delete(cb: types.CallbackQuery):
     if cb.from_user.id != MODERATOR_ID: return
     media_id = int(cb.data.split(":")[1])
+    
     async with db_pool.acquire() as conn:
+        # Удаляем из базы данных
         await conn.execute("DELETE FROM media WHERE id=$1", media_id)
         await conn.execute("DELETE FROM purchases WHERE media_id=$1", media_id)
-    await cb.message.edit_text(f"🗑 Контент #{media_id} удален из базы.")
+        
+    # Меняем сообщение, чтобы было понятно, что удалено
+    await cb.message.edit_caption(caption=f"❌ Контент #{media_id} БЫЛ УДАЛЕН из базы.", reply_markup=None)
+    await cb.answer("Удалено!")
 
 async def main():
     await init_db()
