@@ -14,8 +14,8 @@ DATABASE_URL = os.getenv("DATABASE_URL")
 
 REWARD_PHOTO = 1
 REWARD_VIDEO = 2
-PRICE_PHOTO = 2
-PRICE_VIDEO = 4
+PRICE_PHOTO = 1
+PRICE_VIDEO = 2
 # =============================================
 
 bot = Bot(token=BOT_TOKEN)
