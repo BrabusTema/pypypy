@@ -59,7 +59,7 @@ def bottom_kb(is_admin=False):
         [KeyboardButton(text="🆘 Поддержка"), KeyboardButton(text="👤 Профиль")]
     ]
     if is_admin:
-        buttons.append([KeyboardButton(text="⚙️ Админ-панель")])
+        buttons.append([KeyboardButton(text="⚙️ Админ-панель"), KeyboardButton(text="📊 Статистика")])
     return ReplyKeyboardMarkup(keyboard=buttons, resize_keyboard=True)
 
 def main_menu_kb():
@@ -376,6 +376,71 @@ async def admin_delete(cb: types.CallbackQuery):
         await conn.execute("DELETE FROM purchases WHERE media_id=$1", media_id)
     await cb.message.edit_caption(caption=f"❌ Контент #{media_id} БЫЛ УДАЛЕН.", reply_markup=None)
     await cb.answer("Удалено!")
+
+# --- СТАТИСТИКА И СПИСОК ПОЛЬЗОВАТЕЛЕЙ ---
+@dp.message(Command("stats"))
+@dp.message(F.text == "📊 Статистика")
+async def show_stats(message: types.Message):
+    if message.from_user.id != MODERATOR_ID:
+        return await message.answer("У вас нет прав.")
+    await show_stats_page(message.from_user.id, page=0)
+
+async def show_stats_page(chat_id, page):
+    limit = 10
+    offset = page * limit
+    
+    async with db_pool.acquire() as conn:
+        # Общая сводка
+        total_users = await conn.fetchval("SELECT COUNT(*) FROM users")
+        total_media = await conn.fetchval("SELECT COUNT(*) FROM media WHERE status='approved'")
+        pending_media = await conn.fetchval("SELECT COUNT(*) FROM media WHERE status='pending'")
+        total_reports = await conn.fetchval("SELECT COUNT(*) FROM reports")
+        
+        # Список пользователей для текущей страницы
+        users = await conn.fetch("SELECT tg_id, username, first_name, balance, created_at FROM users ORDER BY created_at DESC LIMIT $1 OFFSET $2", limit, offset)
+    
+    # Формируем текст статистики
+    if page == 0:
+        summary = (
+            f"📊 **Общая статистика**\n"
+            f"👥 Всего пользователей: **{total_users}**\n"
+            f"🖼 Одобрено контента: **{total_media}**\n"
+            f"⏳ На модерации: **{pending_media}**\n"
+            f"🚩 Жалоб: **{total_reports}**\n\n"
+            "👤 **Последние зарегистрированные:**"
+        )
+        await bot.send_message(chat_id, summary, parse_mode="Markdown")
+    
+    # Формируем список пользователей
+    text = ""
+    for u in users:
+        username = f"@{u['username']}" if u['username'] else "Нет username"
+        text += f"🆔 `{u['tg_id']}` | {username} | {u['first_name']} | 💰 {u['balance']} | 📅 {u['created_at'].strftime('%d.%m.%Y')}\n"
+    
+    if not text:
+        text = "Пользователей на этой странице нет."
+    
+    # Кнопки навигации
+    nav_buttons = []
+    if page > 0:
+        nav_buttons.append(InlineKeyboardButton(text="⬅️ Назад", callback_data=f"stats_page:{page-1}"))
+    if offset + limit < total_users:
+        nav_buttons.append(InlineKeyboardButton(text="Вперед ➡️", callback_data=f"stats_page:{page+1}"))
+    
+    kb = InlineKeyboardMarkup(inline_keyboard=[nav_buttons]) if nav_buttons else None
+    
+    await bot.send_message(chat_id, text, reply_markup=kb, parse_mode="Markdown")
+
+# Обработка листания страниц статистики
+@dp.callback_query(F.data.startswith("stats_page:"))
+async def stats_page_cb(cb: types.CallbackQuery):
+    if cb.from_user.id != MODERATOR_ID: return
+    page = int(cb.data.split(":")[1])
+    await cb.message.delete()
+    await show_stats_page(cb.from_user.id, page)
+    await cb.answer()
+
+
 
 async def main():
     await init_db()
