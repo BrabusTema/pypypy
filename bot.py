@@ -454,6 +454,15 @@ async def show_stats_page(chat_id, page):
         pending_media = await conn.fetchval("SELECT COUNT(*) FROM media WHERE status='pending'")
         total_reports = await conn.fetchval("SELECT COUNT(*) FROM reports")
         
+        # --- НОВОЕ: СЧЕТЧИК КОНТЕНТА ПО ЖАНРАМ ---
+        # Считаем фото
+        photo_boys = await conn.fetchval("SELECT COUNT(*) FROM media WHERE media_type='photo' AND genre='boys' AND status='approved'")
+        photo_girls = await conn.fetchval("SELECT COUNT(*) FROM media WHERE media_type='photo' AND genre='girls' AND status='approved'")
+        # Считаем видео
+        video_boys = await conn.fetchval("SELECT COUNT(*) FROM media WHERE media_type='video' AND genre='boys' AND status='approved'")
+        video_girls = await conn.fetchval("SELECT COUNT(*) FROM media WHERE media_type='video' AND genre='girls' AND status='approved'")
+        # -----------------------------------------
+
         # Список пользователей для текущей страницы
         users = await conn.fetch("SELECT tg_id, username, first_name, balance, created_at FROM users ORDER BY created_at DESC LIMIT $1 OFFSET $2", limit, offset)
     
@@ -465,9 +474,18 @@ async def show_stats_page(chat_id, page):
             f"🖼 Одобрено контента: **{total_media}**\n"
             f"⏳ На модерации: **{pending_media}**\n"
             f"🚩 Жалоб: **{total_reports}**\n\n"
+            
+            f"📈 **Счетчик контента:**\n"
+            f"🖼 Фото (Мальчики): **{photo_boys}**\n"
+            f"🖼 Фото (Девочки): **{photo_girls}**\n"
+            f"🎬 Видео (Мальчики): **{video_boys}**\n"
+            f"🎬 Видео (Девочки): **{video_girls}**\n\n"
+            
             "👤 **Последние зарегистрированные:**"
         )
         await bot.send_message(chat_id, summary, parse_mode="Markdown")
+    
+    
     
     # Формируем список пользователей
     text = ""
