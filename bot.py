@@ -12,10 +12,10 @@ BOT_TOKEN = os.getenv("BOT_TOKEN")
 MODERATOR_ID = int(os.getenv("MODERATOR_ID", "0"))
 DATABASE_URL = os.getenv("DATABASE_URL")
 
-REWARD_PHOTO = 10
-REWARD_VIDEO = 25
-PRICE_PHOTO = 3
-PRICE_VIDEO = 5
+REWARD_PHOTO = 1
+REWARD_VIDEO = 2
+PRICE_PHOTO = 2
+PRICE_VIDEO = 4
 # =============================================
 
 bot = Bot(token=BOT_TOKEN)
@@ -42,7 +42,7 @@ async def init_db():
 async def get_user(tg_id, username, first_name):
     async with db_pool.acquire() as conn:
         await conn.execute(
-            "INSERT INTO users(tg_id, username, first_name) VALUES($1, $2, $3) ON CONFLICT (tg_id) DO UPDATE SET username=$2, first_name=$3",
+            "INSERT INTO users(tg_id, username, first_name, balance) VALUES($1, $2, $3, 10) ON CONFLICT (tg_id) DO UPDATE SET username=$2, first_name=$3",
             tg_id, username, first_name
         )
         return await conn.fetchrow("SELECT * FROM users WHERE tg_id=$1", tg_id)
