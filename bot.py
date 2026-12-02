@@ -270,9 +270,9 @@ async def choose_subcategory(cb: types.CallbackQuery):
     mtype, genre = parts[1], parts[2]
     
     if genre == "boys":
-        subcats = ["Соло", "Пропуск 3", "Пропуск 4"]
+        subcats = ["Соло", "Минет", "Секс"]
     else:
-        subcats = ["Соло", "Пропуск 1", "Пропуск 2"]
+        subcats = ["Соло", "Минет", "Секс"]
     
     kb = []
     for sub in subcats:
