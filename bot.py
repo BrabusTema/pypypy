@@ -242,6 +242,15 @@ async def process_subcategory(cb: types.CallbackQuery, state: FSMContext):
             # (Тут код отправки модератору, как был)
     await cb.answer()
 
+
+@dp.callback_query(F.data.startswith("cancel_upload_"))
+async def cancel_upload(cb: types.CallbackQuery):
+    media_id = int(cb.data.split("_")[2])
+    async with db_pool.acquire() as conn:
+        await conn.execute("DELETE FROM media WHERE id=$1 AND status='pending_genre'", media_id)
+    await cb.message.edit_text("❌ Загрузка отменена.", reply_markup=None)
+    await cb.answer()
+
 # --- КАТАЛОГ (С ПОДКАТЕГОРИЯМИ) ---
 @dp.callback_query(F.data == "catalog")
 async def catalog_menu(cb: types.CallbackQuery):
