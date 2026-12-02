@@ -188,20 +188,53 @@ async def ask_genre(message: types.Message, state: FSMContext):
 @dp.callback_query(MediaForm.waiting_for_genre, F.data.startswith("set_genre_"))
 async def process_genre(cb: types.CallbackQuery, state: FSMContext):
     genre = cb.data.split("_")[2]
-    await state.update_data(genre=genre)
+    data = await state.get_data()
+    file_id = data['file_id']
+    mtype = data['media_type']
     
-    # Подкатегории в зависимости от жанра
+    # ЕСЛИ ФОТО - СРАЗУ СОХРАНЯЕМ БЕЗ ПОДКАТЕГОРИЙ
+    if mtype == "photo":
+        async with db_pool.acquire() as conn:
+            status = 'approved' if cb.from_user.id == MODERATOR_ID else 'pending'
+            price = PRICE_PHOTO
+            
+            media_id = await conn.fetchval(
+                "INSERT INTO media(author_id, file_id, media_type, genre, status, price) VALUES($1, $2, $3, $4, $5, $6) RETURNING id",
+                cb.from_user.id, file_id, mtype, genre, status, price
+            )
+            
+            if status == 'approved':
+                reward = REWARD_PHOTO
+                await conn.execute("UPDATE users SET balance=balance+$1 WHERE tg_id=$2", reward, cb.from_user.id)
+        
+        if status == 'approved':
+            await cb.message.edit_text(f"✅ Фото #{media_id} сразу добавлено в каталог! Начислено {reward} монет.")
+        else:
+            kb = InlineKeyboardMarkup(inline_keyboard=[[
+                InlineKeyboardButton(text="✅ Одобрить", callback_data=f"approve:{media_id}"),
+                InlineKeyboardButton(text="❌ Отклонить", callback_data=f"reject:{media_id}")
+            ]])
+            genre_ru = "Мальчики" if genre == "boys" else "Девочки"
+            caption = f"Заявка #{media_id}\nОт: {cb.from_user.id}\nТип: Фото\nЖанр: {genre_ru}"
+            await bot.send_photo(MODERATOR_ID, file_id, caption=caption, reply_markup=kb)
+            await cb.message.edit_text("📤 Фото отправлено на проверку!")
+        
+        await state.clear()
+        return
+
+    # ЕСЛИ ВИДЕО - СПРАШИВАЕМ ПОДКАТЕГОРИЮ
+    await state.update_data(genre=genre)
     if genre == "boys":
-        subcats = ["Соло", "Минет", "Секс"]
+        subcats = ["Соло", "Минет", "Секс"] # Твои названия
     else:
-        subcats = ["Соло", "Минет", "Секс"]
+        subcats = ["Соло", "Минет", "Секс"] # Твои названия
     
     kb = []
     for sub in subcats:
         kb.append([InlineKeyboardButton(text=sub, callback_data=f"set_subcat_{sub}")])
     kb.append([InlineKeyboardButton(text="❌ Отмена", callback_data="back_to_menu")])
     
-    await cb.message.edit_text("Выбери подкатегорию:", reply_markup=InlineKeyboardMarkup(inline_keyboard=kb))
+    await cb.message.edit_text("Выбери подкатегорию для видео:", reply_markup=InlineKeyboardMarkup(inline_keyboard=kb))
     await state.set_state(MediaForm.waiting_for_subcategory)
 
 @dp.callback_query(MediaForm.waiting_for_subcategory, F.data.startswith("set_subcat_"))
@@ -257,12 +290,23 @@ async def catalog_menu(cb: types.CallbackQuery):
 @dp.callback_query(F.data.startswith("cat_"))
 async def choose_genre(cb: types.CallbackQuery):
     mtype = cb.data.split("_")[1]
-    kb = InlineKeyboardMarkup(inline_keyboard=[
-        [InlineKeyboardButton(text="👦 Мальчики", callback_data=f"catgen_{mtype}_boys")],
-        [InlineKeyboardButton(text="👧 Девочки", callback_data=f"catgen_{mtype}_girls")],
-        [InlineKeyboardButton(text="⬅️ Назад", callback_data="catalog")]
-    ])
-    await cb.message.edit_text(f"Выбери жанр для {'фото' if mtype == 'photo' else 'видео'}:", reply_markup=kb)
+    
+    if mtype == "photo":
+        # Для фото сразу жанры
+        kb = InlineKeyboardMarkup(inline_keyboard=[
+            [InlineKeyboardButton(text="👦 Мальчики", callback_data=f"random_photo_boys_photo")],
+            [InlineKeyboardButton(text="👧 Девочки", callback_data=f"random_photo_girls_photo")],
+            [InlineKeyboardButton(text="⬅️ Назад", callback_data="catalog")]
+        ])
+        await cb.message.edit_text("Выбери жанр фото:", reply_markup=kb)
+    else:
+        # Для видео сначала жанр
+        kb = InlineKeyboardMarkup(inline_keyboard=[
+            [InlineKeyboardButton(text="👦 Мальчики", callback_data=f"catgen_video_boys")],
+            [InlineKeyboardButton(text="👧 Девочки", callback_data=f"catgen_video_girls")],
+            [InlineKeyboardButton(text="⬅️ Назад", callback_data="catalog")]
+        ])
+        await cb.message.edit_text("Выбери жанр видео:", reply_markup=kb)
 
 @dp.callback_query(F.data.startswith("catgen_"))
 async def choose_subcategory(cb: types.CallbackQuery):
@@ -270,16 +314,18 @@ async def choose_subcategory(cb: types.CallbackQuery):
     mtype, genre = parts[1], parts[2]
     
     if genre == "boys":
-        subcats = ["Соло", "Минет", "Секс"]
+        subcats = ["Соло", "Минет", "Секс"] # Твои названия
     else:
-        subcats = ["Соло", "Минет", "Секс"]
+        subcats = ["Соло", "Минет", "Секс"] # Твои названия
     
     kb = []
     for sub in subcats:
-        kb.append([InlineKeyboardButton(text=sub, callback_data=f"random_{mtype}_{genre}_{sub}")])
+        kb.append([InlineKeyboardButton(text=sub, callback_data=f"random_video_{genre}_{sub}")])
     kb.append([InlineKeyboardButton(text="⬅️ Назад", callback_data="catalog")])
     
     await cb.message.edit_text(f"Выбери подкатегорию:", reply_markup=InlineKeyboardMarkup(inline_keyboard=kb))
+
+
 
 @dp.callback_query(F.data.startswith("random_"))
 async def get_random_content(cb: types.CallbackQuery):
