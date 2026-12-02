@@ -168,6 +168,7 @@ async def start_upload(cb: types.CallbackQuery):
 
 @dp.message(F.photo | F.video)
 async def ask_genre(message: types.Message, state: FSMContext):
+    await state.clear() # Сбрасываем старое состояние перед приемом нового
     if message.photo:
         file_id = message.photo[-1].file_id
         mtype = "photo"
