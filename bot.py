@@ -364,8 +364,8 @@ async def get_random_content(cb: types.CallbackQuery):
             """, genre, subcategory, mtype, cb.from_user.id)
         
         if not media:
-    await cb.answer("😢 Нет контента.", show_alert=True)
-    return await cb.message.answer("😢 В этой категории пока нет нового контента. Загляни позже!")
+             await cb.answer("😢 Нет контента.", show_alert=True)
+             return await cb.message.answer("😢 В этой категории пока нет нового контента. Загляни позже!")
         
         await conn.execute("UPDATE users SET balance=balance-$1 WHERE tg_id=$2", price, cb.from_user.id)
         await conn.execute("INSERT INTO purchases(user_id, media_id) VALUES($1, $2)", cb.from_user.id, media['id'])
