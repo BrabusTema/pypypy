@@ -244,7 +244,6 @@ async def process_subcategory(cb: types.CallbackQuery, state: FSMContext):
     file_id, mtype, genre = data['file_id'], data['media_type'], data['genre']
     
     async with db_pool.acquire() as conn:
-        # Если это админ, сразу ставим статус approved, иначе pending
         status = 'approved' if cb.from_user.id == MODERATOR_ID else 'pending'
         price = PRICE_PHOTO if mtype == "photo" else PRICE_VIDEO
         
@@ -253,7 +252,6 @@ async def process_subcategory(cb: types.CallbackQuery, state: FSMContext):
             cb.from_user.id, file_id, mtype, genre, subcategory, status, price
         )
         
-        # Если админ, начисляем ему награду сразу
         if status == 'approved':
             reward = REWARD_PHOTO if mtype == "photo" else REWARD_VIDEO
             await conn.execute("UPDATE users SET balance=balance+$1 WHERE tg_id=$2", reward, cb.from_user.id)
@@ -261,7 +259,6 @@ async def process_subcategory(cb: types.CallbackQuery, state: FSMContext):
     if status == 'approved':
         await cb.message.edit_text(f"✅ Контент #{media_id} сразу добавлен в каталог! Начислено {reward} монет.")
     else:
-        # Отправляем модератору
         kb = InlineKeyboardMarkup(inline_keyboard=[[
             InlineKeyboardButton(text="✅ Одобрить", callback_data=f"approve:{media_id}"),
             InlineKeyboardButton(text="❌ Отклонить", callback_data=f"reject:{media_id}")
@@ -275,6 +272,7 @@ async def process_subcategory(cb: types.CallbackQuery, state: FSMContext):
             await bot.send_video(MODERATOR_ID, file_id, caption=caption, reply_markup=kb)
         await cb.message.edit_text("📤 Отправлено на проверку!")
     
+    # ПРИНУДИТЕЛЬНЫЙ СБРОС СОСТОЯНИЯ
     await state.clear()
 
 # --- КАТАЛОГ (С ПОДКАТЕГОРИЯМИ) ---
