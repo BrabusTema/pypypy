@@ -330,10 +330,16 @@ async def choose_subcategory(cb: types.CallbackQuery):
 @dp.callback_query(F.data.startswith("random_"))
 async def get_random_content(cb: types.CallbackQuery):
     parts = cb.data.split("_")
-    mtype, genre, subcategory = parts[1], parts[2], parts[3]
+    mtype = parts[1]
+    
+    if mtype == "photo":
+        genre = parts[2]
+        subcategory = None # Для фото подкатегория не нужна
+    else:
+        genre = parts[2]
+        subcategory = parts[3]
     
     async with db_pool.acquire() as conn:
-        # Логируем клик
         await conn.execute("INSERT INTO genre_clicks(user_id, genre, media_type) VALUES($1, $2, $3)", cb.from_user.id, genre, mtype)
         
         user_bal = await conn.fetchval("SELECT balance FROM users WHERE tg_id=$1", cb.from_user.id)
@@ -341,15 +347,24 @@ async def get_random_content(cb: types.CallbackQuery):
         if user_bal < price:
             return await cb.answer(f"❌ Недостаточно монет! Нужно {price}, у тебя {user_bal}.", show_alert=True)
         
-        media = await conn.fetchrow("""
-            SELECT id, file_id, media_type FROM media 
-            WHERE genre=$1 AND subcategory=$2 AND media_type=$3 AND status='approved' 
-            AND id NOT IN (SELECT media_id FROM purchases WHERE user_id=$4)
-            ORDER BY RANDOM() LIMIT 1
-        """, genre, subcategory, mtype, cb.from_user.id)
+        # Если фото - ищем без подкатегории, если видео - с подкатегорией
+        if mtype == "photo":
+            media = await conn.fetchrow("""
+                SELECT id, file_id, media_type FROM media 
+                WHERE genre=$1 AND media_type=$2 AND status='approved' 
+                AND id NOT IN (SELECT media_id FROM purchases WHERE user_id=$3)
+                ORDER BY RANDOM() LIMIT 1
+            """, genre, mtype, cb.from_user.id)
+        else:
+            media = await conn.fetchrow("""
+                SELECT id, file_id, media_type FROM media 
+                WHERE genre=$1 AND subcategory=$2 AND media_type=$3 AND status='approved' 
+                AND id NOT IN (SELECT media_id FROM purchases WHERE user_id=$4)
+                ORDER BY RANDOM() LIMIT 1
+            """, genre, subcategory, mtype, cb.from_user.id)
         
         if not media:
-            return await cb.answer("😢 В этой подкатегории пока нет нового контента.", show_alert=True)
+            return await cb.answer("😢 В этой категории пока нет нового контента.", show_alert=True)
         
         await conn.execute("UPDATE users SET balance=balance-$1 WHERE tg_id=$2", price, cb.from_user.id)
         await conn.execute("INSERT INTO purchases(user_id, media_id) VALUES($1, $2)", cb.from_user.id, media['id'])
