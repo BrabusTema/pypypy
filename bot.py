@@ -217,7 +217,7 @@ async def process_genre(cb: types.CallbackQuery, state: FSMContext):
             # Для видео просто сохраняем жанр и ждем подкатегорию
             await conn.execute("UPDATE media SET genre=$1 WHERE id=$2", genre, media_id)
             
-            subcats = ["Соло", "Пропуск 1", "Пропуск 2"] if genre == "girls" else ["Соло", "Пропуск 3", "Пропуск 4"]
+            subcats = ["Соло", "Минет", "Секс"] if genre == "girls" else ["Соло", "Минет", "Секс"]
             kb = [[InlineKeyboardButton(text=sub, callback_data=f"set_subcat_{media_id}_{sub}")] for sub in subcats]
             kb.append([InlineKeyboardButton(text="❌ Отмена", callback_data=f"cancel_upload_{media_id}")])
             await cb.message.edit_text(f"Выбери подкатегорию для видео #{media_id}:", reply_markup=InlineKeyboardMarkup(inline_keyboard=kb))
