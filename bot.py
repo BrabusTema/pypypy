@@ -17,14 +17,17 @@ REWARD_VIDEO = 2
 PRICE_PHOTO = 1
 PRICE_VIDEO = 2
 REFERRAL_BONUS = 4
+WELCOME_BONUS = 4  # Приветственные монеты
 # =============================================
 
 bot = Bot(token=BOT_TOKEN)
 dp = Dispatcher()
 db_pool = None
 
+# Состояния
 class MediaForm(StatesGroup):
     waiting_for_genre = State()
+    waiting_for_subcategory = State()
 class SupportForm(StatesGroup):
     waiting_for_message = State()
 class ReportForm(StatesGroup):
@@ -36,23 +39,26 @@ async def init_db():
     global db_pool
     db_pool = await asyncpg.create_pool(DATABASE_URL, statement_cache_size=0)
 
+# --- РЕГИСТРАЦИЯ С БОНУСОМ ---
 async def get_user(tg_id, username, first_name, referrer_id=None):
     async with db_pool.acquire() as conn:
         user = await conn.fetchrow("SELECT * FROM users WHERE tg_id=$1", tg_id)
         if not user:
+            # Новый пользователь: даем бонус
             await conn.execute(
-                "INSERT INTO users(tg_id, username, first_name, referrer_id) VALUES($1, $2, $3, $4)",
-                tg_id, username, first_name, referrer_id
+                "INSERT INTO users(tg_id, username, first_name, referrer_id, balance) VALUES($1, $2, $3, $4, $5)",
+                tg_id, username, first_name, referrer_id, WELCOME_BONUS
             )
+            # Бонус рефереру
             if referrer_id:
                 await conn.execute("UPDATE users SET balance = balance + $1 WHERE tg_id = $2", REFERRAL_BONUS, referrer_id)
-                try:
-                    await bot.send_message(referrer_id, f"🎉 По вашей ссылке зарегистрировался новый пользователь! Вам начислено {REFERRAL_BONUS} монеты.")
+                try: await bot.send_message(referrer_id, f"🎉 По вашей ссылке зарегистрировался новый пользователь! Вам начислено {REFERRAL_BONUS} монеты.")
                 except: pass
         else:
             await conn.execute("UPDATE users SET username=$1, first_name=$2 WHERE tg_id=$3", username, first_name, tg_id)
         return await conn.fetchrow("SELECT * FROM users WHERE tg_id=$1", tg_id)
 
+# --- КЛАВИАТУРЫ ---
 def bottom_kb(is_admin=False):
     buttons = [
         [KeyboardButton(text="🏠 Главное меню")],
@@ -68,9 +74,11 @@ def main_menu_kb():
         [InlineKeyboardButton(text="🎬 Смотреть каталог", callback_data="catalog")],
         [InlineKeyboardButton(text="📤 Загрузить контент", callback_data="upload")],
         [InlineKeyboardButton(text="💎 Прайс-лист", callback_data="prices")],
+        [InlineKeyboardButton(text="📖 Как это работает", callback_data="guide")],
         [InlineKeyboardButton(text="🆘 Поддержка", callback_data="support")]
     ])
 
+# --- СТАРТ ---
 @dp.message(Command("start"))
 async def start(message: types.Message, command: CommandObject):
     referrer_id = None
@@ -90,6 +98,26 @@ async def main_menu_handler(message: types.Message):
 async def back_to_menu(cb: types.CallbackQuery):
     await cb.message.edit_text("Главное меню:", reply_markup=main_menu_kb())
 
+# --- РУКОВОДСТВО ---
+@dp.callback_query(F.data == "guide")
+async def show_guide(cb: types.CallbackQuery):
+    text = (
+        "📖 **Как пользоваться ботом**\n\n"
+        "📤 **Как заработать монеты?**\n"
+        f"• Загрузи свое фото — получи **{REWARD_PHOTO}** монет (после проверки).\n"
+        f"• Загрузи видео — получи **{REWARD_VIDEO}** монет (после проверки).\n"
+        f"• Пригласи друга по своей ссылке — получи **{REFERRAL_BONUS}** монеты.\n\n"
+        "🎬 **Что можно делать с монетами?**\n"
+        f"• Смотреть фото других — **{PRICE_PHOTO}** монеты.\n"
+        f"• Смотреть видео других — **{PRICE_VIDEO}** монет.\n\n"
+        "📸 **Какой контент отправлять?**\n"
+        "• Качественные фото и видео.\n"
+        "• Фото\Видео себя или друзей.\n\n"
+        "🆘 Если остались вопросы — пиши в Поддержку!"
+    )
+    kb = InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text="⬅️ Назад", callback_data="back_to_menu")]])
+    await cb.message.edit_text(text, reply_markup=kb, parse_mode="Markdown")
+
 # --- ПРАЙС-ЛИСТ ---
 @dp.callback_query(F.data == "prices")
 async def show_prices(cb: types.CallbackQuery):
@@ -103,7 +131,7 @@ async def show_prices(cb: types.CallbackQuery):
         f"🎬 Видео: -{PRICE_VIDEO} монет\n\n"
         f"👥 **Реферальная система:**\n"
         f"За каждого приглашенного друга вы получаете +{REFERRAL_BONUS} монеты!\n"
-        "Ссылка для приглашения находится в вашем профиле."
+        f"А новички получают **{WELCOME_BONUS}** монеты на старте!"
     )
     kb = InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text="⬅️ Назад", callback_data="back_to_menu")]])
     await cb.message.edit_text(text, reply_markup=kb, parse_mode="Markdown")
@@ -132,7 +160,7 @@ async def show_profile_logic(user, message):
     kb = InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text="⬅️ Назад", callback_data="back_to_menu")]])
     await message.answer(text, reply_markup=kb, parse_mode="Markdown")
 
-# --- ЗАГРУЗКА ---
+# --- ЗАГРУЗКА (С ПОДКАТЕГОРИЯМИ И АВТО-ОДОБРЕНИЕМ ДЛЯ АДМИНА) ---
 @dp.callback_query(F.data == "upload")
 async def start_upload(cb: types.CallbackQuery):
     await cb.message.answer("📤 Отправь мне фото или видео.")
@@ -146,7 +174,9 @@ async def ask_genre(message: types.Message, state: FSMContext):
     else:
         file_id = message.video.file_id
         mtype = "video"
+    
     await state.update_data(file_id=file_id, media_type=mtype)
+    
     kb = InlineKeyboardMarkup(inline_keyboard=[
         [InlineKeyboardButton(text="👦 Мальчики", callback_data="set_genre_boys")],
         [InlineKeyboardButton(text="👧 Девочки", callback_data="set_genre_girls")],
@@ -158,27 +188,63 @@ async def ask_genre(message: types.Message, state: FSMContext):
 @dp.callback_query(MediaForm.waiting_for_genre, F.data.startswith("set_genre_"))
 async def process_genre(cb: types.CallbackQuery, state: FSMContext):
     genre = cb.data.split("_")[2]
-    data = await state.get_data()
-    file_id, mtype = data['file_id'], data['media_type']
-    async with db_pool.acquire() as conn:
-        media_id = await conn.fetchval(
-            "INSERT INTO media(author_id, file_id, media_type, genre) VALUES($1, $2, $3, $4) RETURNING id",
-            cb.from_user.id, file_id, mtype, genre
-        )
-    kb = InlineKeyboardMarkup(inline_keyboard=[[
-        InlineKeyboardButton(text="✅ Одобрить", callback_data=f"approve:{media_id}"),
-        InlineKeyboardButton(text="❌ Отклонить", callback_data=f"reject:{media_id}")
-    ]])
-    genre_ru = "Мальчики" if genre == "boys" else "Девочки"
-    caption = f"Заявка #{media_id}\nОт: {cb.from_user.id}\nТип: {mtype}\nЖанр: {genre_ru}"
-    if mtype == "photo":
-        await bot.send_photo(MODERATOR_ID, file_id, caption=caption, reply_markup=kb)
+    await state.update_data(genre=genre)
+    
+    # Подкатегории в зависимости от жанра
+    if genre == "boys":
+        subcats = ["Соло", "Минет", "Секс"]
     else:
-        await bot.send_video(MODERATOR_ID, file_id, caption=caption, reply_markup=kb)
-    await cb.message.edit_text("📤 Отправлено на проверку!")
+        subcats = ["Соло", "Минет", "Секс"]
+    
+    kb = []
+    for sub in subcats:
+        kb.append([InlineKeyboardButton(text=sub, callback_data=f"set_subcat_{sub}")])
+    kb.append([InlineKeyboardButton(text="❌ Отмена", callback_data="back_to_menu")])
+    
+    await cb.message.edit_text("Выбери подкатегорию:", reply_markup=InlineKeyboardMarkup(inline_keyboard=kb))
+    await state.set_state(MediaForm.waiting_for_subcategory)
+
+@dp.callback_query(MediaForm.waiting_for_subcategory, F.data.startswith("set_subcat_"))
+async def process_subcategory(cb: types.CallbackQuery, state: FSMContext):
+    subcategory = cb.data.split("_", 2)[2]
+    data = await state.get_data()
+    file_id, mtype, genre = data['file_id'], data['media_type'], data['genre']
+    
+    async with db_pool.acquire() as conn:
+        # Если это админ, сразу ставим статус approved, иначе pending
+        status = 'approved' if cb.from_user.id == MODERATOR_ID else 'pending'
+        price = PRICE_PHOTO if mtype == "photo" else PRICE_VIDEO
+        
+        media_id = await conn.fetchval(
+            "INSERT INTO media(author_id, file_id, media_type, genre, subcategory, status, price) VALUES($1, $2, $3, $4, $5, $6, $7) RETURNING id",
+            cb.from_user.id, file_id, mtype, genre, subcategory, status, price
+        )
+        
+        # Если админ, начисляем ему награду сразу
+        if status == 'approved':
+            reward = REWARD_PHOTO if mtype == "photo" else REWARD_VIDEO
+            await conn.execute("UPDATE users SET balance=balance+$1 WHERE tg_id=$2", reward, cb.from_user.id)
+    
+    if status == 'approved':
+        await cb.message.edit_text(f"✅ Контент #{media_id} сразу добавлен в каталог! Начислено {reward} монет.")
+    else:
+        # Отправляем модератору
+        kb = InlineKeyboardMarkup(inline_keyboard=[[
+            InlineKeyboardButton(text="✅ Одобрить", callback_data=f"approve:{media_id}"),
+            InlineKeyboardButton(text="❌ Отклонить", callback_data=f"reject:{media_id}")
+        ]])
+        genre_ru = "Мальчики" if genre == "boys" else "Девочки"
+        caption = f"Заявка #{media_id}\nОт: {cb.from_user.id}\nТип: {mtype}\nЖанр: {genre_ru}\nПодкатегория: {subcategory}"
+        
+        if mtype == "photo":
+            await bot.send_photo(MODERATOR_ID, file_id, caption=caption, reply_markup=kb)
+        else:
+            await bot.send_video(MODERATOR_ID, file_id, caption=caption, reply_markup=kb)
+        await cb.message.edit_text("📤 Отправлено на проверку!")
+    
     await state.clear()
 
-# --- КАТАЛОГ ---
+# --- КАТАЛОГ (С ПОДКАТЕГОРИЯМИ) ---
 @dp.callback_query(F.data == "catalog")
 async def catalog_menu(cb: types.CallbackQuery):
     kb = InlineKeyboardMarkup(inline_keyboard=[
@@ -192,39 +258,67 @@ async def catalog_menu(cb: types.CallbackQuery):
 async def choose_genre(cb: types.CallbackQuery):
     mtype = cb.data.split("_")[1]
     kb = InlineKeyboardMarkup(inline_keyboard=[
-        [InlineKeyboardButton(text="👦 Мальчики", callback_data=f"random_{mtype}_boys")],
-        [InlineKeyboardButton(text="👧 Девочки", callback_data=f"random_{mtype}_girls")],
+        [InlineKeyboardButton(text="👦 Мальчики", callback_data=f"catgen_{mtype}_boys")],
+        [InlineKeyboardButton(text="👧 Девочки", callback_data=f"catgen_{mtype}_girls")],
         [InlineKeyboardButton(text="⬅️ Назад", callback_data="catalog")]
     ])
     await cb.message.edit_text(f"Выбери жанр для {'фото' if mtype == 'photo' else 'видео'}:", reply_markup=kb)
 
+@dp.callback_query(F.data.startswith("catgen_"))
+async def choose_subcategory(cb: types.CallbackQuery):
+    parts = cb.data.split("_")
+    mtype, genre = parts[1], parts[2]
+    
+    if genre == "boys":
+        subcats = ["Соло", "Пропуск 3", "Пропуск 4"]
+    else:
+        subcats = ["Соло", "Пропуск 1", "Пропуск 2"]
+    
+    kb = []
+    for sub in subcats:
+        kb.append([InlineKeyboardButton(text=sub, callback_data=f"random_{mtype}_{genre}_{sub}")])
+    kb.append([InlineKeyboardButton(text="⬅️ Назад", callback_data="catalog")])
+    
+    await cb.message.edit_text(f"Выбери подкатегорию:", reply_markup=InlineKeyboardMarkup(inline_keyboard=kb))
+
 @dp.callback_query(F.data.startswith("random_"))
 async def get_random_content(cb: types.CallbackQuery):
     parts = cb.data.split("_")
-    mtype, genre = parts[1], parts[2]
+    mtype, genre, subcategory = parts[1], parts[2], parts[3]
+    
     async with db_pool.acquire() as conn:
+        # Логируем клик
+        await conn.execute("INSERT INTO genre_clicks(user_id, genre, media_type) VALUES($1, $2, $3)", cb.from_user.id, genre, mtype)
+        
         user_bal = await conn.fetchval("SELECT balance FROM users WHERE tg_id=$1", cb.from_user.id)
         price = PRICE_PHOTO if mtype == "photo" else PRICE_VIDEO
         if user_bal < price:
             return await cb.answer(f"❌ Недостаточно монет! Нужно {price}, у тебя {user_bal}.", show_alert=True)
+        
         media = await conn.fetchrow("""
             SELECT id, file_id, media_type FROM media 
-            WHERE genre=$1 AND media_type=$2 AND status='approved' 
-            AND id NOT IN (SELECT media_id FROM purchases WHERE user_id=$3)
+            WHERE genre=$1 AND subcategory=$2 AND media_type=$3 AND status='approved' 
+            AND id NOT IN (SELECT media_id FROM purchases WHERE user_id=$4)
             ORDER BY RANDOM() LIMIT 1
-        """, genre, mtype, cb.from_user.id)
+        """, genre, subcategory, mtype, cb.from_user.id)
+        
         if not media:
-            return await cb.answer("😢 Нового контента нет.", show_alert=True)
+            return await cb.answer("😢 В этой подкатегории пока нет нового контента.", show_alert=True)
+        
         await conn.execute("UPDATE users SET balance=balance-$1 WHERE tg_id=$2", price, cb.from_user.id)
         await conn.execute("INSERT INTO purchases(user_id, media_id) VALUES($1, $2)", cb.from_user.id, media['id'])
+    
     report_kb = InlineKeyboardMarkup(inline_keyboard=[[
         InlineKeyboardButton(text="🚩 Пожаловаться", callback_data=f"report:{media['id']}")
     ]])
+    
     if media['media_type'] == "photo":
         await bot.send_photo(cb.from_user.id, media['file_id'], caption="🔥", reply_markup=report_kb)
     else:
         await bot.send_video(cb.from_user.id, media['file_id'], caption="🔥", reply_markup=report_kb)
     await cb.answer(f"✅ Снято {price} монет")
+
+
 
 # --- ЖАЛОБЫ ---
 @dp.callback_query(F.data.startswith("report:"))
@@ -340,9 +434,23 @@ async def admin_panel(message: types.Message):
     kb = InlineKeyboardMarkup(inline_keyboard=[
         [InlineKeyboardButton(text="🖼 Посмотреть и удалить", callback_data="admin_view")],
         [InlineKeyboardButton(text="📥 Выгрузить новые фото", callback_data="admin_export")],
-        [InlineKeyboardButton(text="🔄 Сбросить историю выгрузки", callback_data="admin_reset_export")]
+        [InlineKeyboardButton(text="🔄 Сбросить историю выгрузки", callback_data="admin_reset_export")],
+        [InlineKeyboardButton(text="📢 Сделать рассылку", callback_data="admin_broadcast")],
+        [InlineKeyboardButton(text="🏆 Топ рефералов", callback_data="admin_refs")]
     ])
     await message.answer("⚙️ **Админ-панель**\nЧто будем делать?", reply_markup=kb, parse_mode="Markdown")
+
+
+@dp.callback_query(F.data == "admin_broadcast")
+async def admin_broadcast_cb(cb: types.CallbackQuery, state: FSMContext):
+    await broadcast_start(cb.message, state)
+    await cb.answer()
+
+@dp.callback_query(F.data == "admin_refs")
+async def admin_refs_cb(cb: types.CallbackQuery):
+    await show_refs(cb.message)
+    await cb.answer()
+
 
 @dp.callback_query(F.data == "admin_view")
 async def admin_view_cb(cb: types.CallbackQuery):
@@ -515,6 +623,63 @@ async def stats_page_cb(cb: types.CallbackQuery):
     await cb.message.delete()
     await show_stats_page(cb.from_user.id, page)
     await cb.answer()
+# --- РАССЫЛКА ---
+@dp.message(Command("broadcast"))
+async def broadcast_start(message: types.Message, state: FSMContext):
+    if message.from_user.id != MODERATOR_ID: return
+    await message.answer("✍️ Напиши сообщение, которое хочешь разослать всем пользователям:")
+    await state.set_state(AdminReplyForm.waiting_for_reply) # Используем это состояние
+    await state.update_data(is_broadcast=True)
+
+# Ловим текст рассылки (встраиваем в существующий обработчик admin_reply_send)
+@dp.message(AdminReplyForm.waiting_for_reply)
+async def admin_reply_send(message: types.Message, state: FSMContext):
+    data = await state.get_data()
+    
+    # Проверяем, это рассылка или ответ?
+    if data.get('is_broadcast'):
+        async with db_pool.acquire() as conn:
+            users = await conn.fetch("SELECT tg_id FROM users")
+        
+        success = 0
+        for u in users:
+            try:
+                await bot.send_message(u['tg_id'], message.text)
+                success += 1
+                await asyncio.sleep(0.05) # Защита от бана
+            except: pass
+        
+        await message.answer(f"✅ Рассылка завершена! Отправлено {success} из {len(users)} пользователям.")
+        await state.clear()
+        return
+    
+    # ... (дальше идет старый код ответа на жалобы/поддержку, он должен остаться) ...
+
+@dp.message(Command("refs"))
+async def show_refs(message: types.Message):
+    if message.from_user.id != MODERATOR_ID: return
+    
+    async with db_pool.acquire() as conn:
+        # Ищем, у кого есть рефералы, и считаем их
+        refs = await conn.fetch("""
+            SELECT u.tg_id, u.username, u.first_name, COUNT(r.tg_id) as invited_count
+            FROM users u
+            JOIN users r ON r.referrer_id = u.tg_id
+            GROUP BY u.tg_id, u.username, u.first_name
+            ORDER BY invited_count DESC
+            LIMIT 20
+        """)
+    
+    if not refs:
+        return await message.answer("Пока никто никого не приглашал.")
+    
+    text = "🏆 **Топ приглашающих:**\n\n"
+    for i, r in enumerate(refs, 1):
+        username = f"@{r['username']}" if r['username'] else r['first_name']
+        text += f"{i}. {username} (`{r['tg_id']}`) — **{r['invited_count']}** чел.\n"
+    
+    await message.answer(text, parse_mode="Markdown")
+
 
 
 
