@@ -228,18 +228,34 @@ async def process_genre(cb: types.CallbackQuery, state: FSMContext):
 async def process_subcategory(cb: types.CallbackQuery, state: FSMContext):
     parts = cb.data.split("_")
     media_id = int(parts[2])
-    subcategory = "_".join(parts[3:]) # На случай если в названии есть подчеркивания
+    subcategory = "_".join(parts[3:])
     
     async with db_pool.acquire() as conn:
         status = 'approved' if cb.from_user.id == MODERATOR_ID else 'pending'
+        # Получаем данные видео из базы
+        row = await conn.fetchrow("SELECT file_id, media_type, genre FROM media WHERE id=$1", media_id)
+        file_id, mtype, genre = row['file_id'], row['media_type'], row['genre']
+        
         await conn.execute("UPDATE media SET subcategory=$1, status=$2, price=$3 WHERE id=$4", subcategory, status, PRICE_VIDEO, media_id)
         
         if status == 'approved':
             await conn.execute("UPDATE users SET balance=balance+$1 WHERE tg_id=$2", REWARD_VIDEO, cb.from_user.id)
             await cb.message.edit_text(f"✅ Видео #{media_id} добавлено! Начислено {REWARD_VIDEO} монет.", reply_markup=None)
         else:
+            # --- ОТПРАВЛЯЕМ ТЕБЕ НА ПРОВЕРКУ ---
+            kb = InlineKeyboardMarkup(inline_keyboard=[[
+                InlineKeyboardButton(text="✅ Одобрить", callback_data=f"approve:{media_id}"),
+                InlineKeyboardButton(text="❌ Отклонить", callback_data=f"reject:{media_id}")
+            ]])
+            genre_ru = "Мальчики" if genre == "boys" else "Девочки"
+            caption = f"Заявка #{media_id}\nОт: {cb.from_user.id}\nТип: {mtype}\nЖанр: {genre_ru}\nПодкат: {subcategory}"
+            
+            if mtype == "photo":
+                await bot.send_photo(MODERATOR_ID, file_id, caption=caption, reply_markup=kb)
+            else:
+                await bot.send_video(MODERATOR_ID, file_id, caption=caption, reply_markup=kb)
+            # -------------------------------------
             await cb.message.edit_text(f"📤 Видео #{media_id} отправлено на проверку!", reply_markup=None)
-            # (Тут код отправки модератору, как был)
     await cb.answer()
 
 
