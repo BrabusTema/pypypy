@@ -348,20 +348,24 @@ async def get_random_content(cb: types.CallbackQuery):
             return await cb.answer(f"❌ Недостаточно монет! Нужно {price}, у тебя {user_bal}.", show_alert=True)
         
         # Если фото - ищем без подкатегории, если видео - с подкатегорией
+                # Для фото (добавили author_id != cb.from_user.id)
         if mtype == "photo":
             media = await conn.fetchrow("""
                 SELECT id, file_id, media_type FROM media 
-                WHERE genre=$1 AND media_type=$2 AND status='approved' 
-                AND id NOT IN (SELECT media_id FROM purchases WHERE user_id=$3)
+                WHERE genre=$1 AND media_type='photo' AND status='approved' 
+                AND author_id != $2
+                AND id NOT IN (SELECT media_id FROM purchases WHERE user_id=$2) 
                 ORDER BY RANDOM() LIMIT 1
-            """, genre, mtype, cb.from_user.id)
+            """, genre, cb.from_user.id)
+        # Для видео (добавили author_id != cb.from_user.id)
         else:
             media = await conn.fetchrow("""
                 SELECT id, file_id, media_type FROM media 
-                WHERE genre=$1 AND subcategory=$2 AND media_type=$3 AND status='approved' 
-                AND id NOT IN (SELECT media_id FROM purchases WHERE user_id=$4)
+                WHERE genre=$1 AND subcategory=$2 AND media_type='video' AND status='approved' 
+                AND author_id != $3
+                AND id NOT IN (SELECT media_id FROM purchases WHERE user_id=$3) 
                 ORDER BY RANDOM() LIMIT 1
-            """, genre, subcategory, mtype, cb.from_user.id)
+            """, genre, subcategory, cb.from_user.id)
         
         if not media:
              await cb.answer("😢 Нет контента.", show_alert=True)
