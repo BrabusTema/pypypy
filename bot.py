@@ -503,9 +503,39 @@ async def admin_panel(message: types.Message):
     await message.answer("⚙️ **Админ-панель**\nЧто будем делать?", reply_markup=kb, parse_mode="Markdown")
 
 @dp.callback_query(F.data == "admin_broadcast")
-async def admin_broadcast_cb(cb: types.CallbackQuery, state: FSMContext):
-    await broadcast_start(cb.message, state)
+async def admin_broadcast_start(cb: types.CallbackQuery, state: FSMContext):
+    if cb.from_user.id != MODERATOR_ID: return
+    await cb.message.answer("✍️ Отправь текст, который хочешь разослать всем пользователям:")
+    await state.set_state(BroadcastForm.waiting_for_text)
     await cb.answer()
+
+
+@dp.message(BroadcastForm.waiting_for_text)
+async def broadcast_send(message: types.Message, state: FSMContext):
+    if message.from_user.id != MODERATOR_ID: return
+    
+    # Защита от случайного запуска, если написал не текст, а картинку
+    text_to_send = message.text if message.text else "⚠️ (Админ отправил не текст, а файл. Файлы в рассылке не поддерживаются.)"
+    
+    # Получаем всех пользователей из базы
+    async with db_pool.acquire() as conn:
+        users = await conn.fetch("SELECT tg_id FROM users")
+    
+    await message.answer(f"🚀 Начинаю рассылку для {len(users)} пользователей...")
+    
+    success = 0
+    for u in users:
+        try:
+            await bot.send_message(u['tg_id'], text_to_send)
+            success += 1
+            # Пауза 0.05 сек, чтобы Telegram не забанил бота за спам
+            await asyncio.sleep(0.05) 
+        except Exception:
+            # Пропускаем тех, кто заблокировал бота
+            pass
+            
+    await message.answer(f"✅ Рассылка завершена!\nОтправлено: {success} из {len(users)} пользователей.")
+    await state.clear() # Сбрасываем состояние
 
 @dp.callback_query(F.data == "admin_refs")
 async def admin_refs_cb(cb: types.CallbackQuery):
