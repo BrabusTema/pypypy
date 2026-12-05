@@ -487,6 +487,7 @@ async def reject(cb: types.CallbackQuery):
     await cb.message.edit_caption(caption=f"❌ Заявка #{media_id} отклонена (автор уведомлен)")
 
 # --- АДМИН-ПАНЕЛЬ ---
+# --- АДМИН-ПАНЕЛЬ ---
 @dp.message(F.text == "⚙️ Админ-панель")
 async def admin_panel(message: types.Message):
     if message.from_user.id != MODERATOR_ID: return
@@ -494,13 +495,12 @@ async def admin_panel(message: types.Message):
     kb = InlineKeyboardMarkup(inline_keyboard=[
         [InlineKeyboardButton(text="🖼 Посмотреть и удалить", callback_data="admin_view")],
         [InlineKeyboardButton(text="📥 Выгрузить новые фото", callback_data="admin_export")],
+        [InlineKeyboardButton(text="⏳ Старые заявки", callback_data="admin_pending")],
         [InlineKeyboardButton(text="🔄 Сбросить историю выгрузки", callback_data="admin_reset_export")],
         [InlineKeyboardButton(text="📢 Сделать рассылку", callback_data="admin_broadcast")],
         [InlineKeyboardButton(text="🏆 Топ рефералов", callback_data="admin_refs")]
-        [InlineKeyboardButton(text="⏳ Старые заявки на модерацию", callback_data="admin_pending")]
     ])
     await message.answer("⚙️ **Админ-панель**\nЧто будем делать?", reply_markup=kb, parse_mode="Markdown")
-
 
 @dp.callback_query(F.data == "admin_broadcast")
 async def admin_broadcast_cb(cb: types.CallbackQuery, state: FSMContext):
@@ -746,6 +746,9 @@ async def show_refs(message: types.Message):
 async def admin_pending(cb: types.CallbackQuery):
     if cb.from_user.id != MODERATOR_ID: return
     
+    # Отвечаем на нажатие кнопки, чтобы она не висела
+    await cb.answer("Загружаю...")
+    
     async with db_pool.acquire() as conn:
         items = await conn.fetch("SELECT id, file_id, media_type, genre FROM media WHERE status='pending' ORDER BY id ASC")
     
@@ -755,7 +758,6 @@ async def admin_pending(cb: types.CallbackQuery):
     await cb.message.answer(f"Найдено {len(items)} старых заявок. Отправляю...")
     
     for item in items:
-        # Формируем кнопки
         kb = InlineKeyboardMarkup(inline_keyboard=[[
             InlineKeyboardButton(text="✅ Одобрить", callback_data=f"approve:{item['id']}"),
             InlineKeyboardButton(text="❌ Отклонить", callback_data=f"reject:{item['id']}")
@@ -769,11 +771,9 @@ async def admin_pending(cb: types.CallbackQuery):
                 await bot.send_photo(MODERATOR_ID, item['file_id'], caption=caption, reply_markup=kb)
             else:
                 await bot.send_video(MODERATOR_ID, item['file_id'], caption=caption, reply_markup=kb)
-            await asyncio.sleep(0.5) # Пауза, чтобы не забанили
+            await asyncio.sleep(0.5)
         except Exception as e:
             await cb.message.answer(f"Ошибка с заявкой #{item['id']}: {e}")
-            
-    await cb.answer()
 
 
 
