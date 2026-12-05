@@ -746,11 +746,11 @@ async def show_refs(message: types.Message):
 async def admin_pending(cb: types.CallbackQuery):
     if cb.from_user.id != MODERATOR_ID: return
     
-    # Отвечаем на нажатие кнопки, чтобы она не висела
     await cb.answer("Загружаю...")
     
     async with db_pool.acquire() as conn:
-        items = await conn.fetch("SELECT id, file_id, media_type, genre FROM media WHERE status='pending' ORDER BY id ASC")
+        # Добавляем subcategory в запрос к базе
+        items = await conn.fetch("SELECT id, file_id, media_type, genre, subcategory FROM media WHERE status='pending' ORDER BY id ASC")
     
     if not items:
         return await cb.message.answer("Все заявки уже проверены! 🎉")
@@ -764,7 +764,15 @@ async def admin_pending(cb: types.CallbackQuery):
         ]])
         
         genre_ru = "Мальчики" if item['genre'] == 'boys' else "Девочки" if item['genre'] == 'girls' else "Не выбран"
-        caption = f"Старая заявка #{item['id']}\nТип: {item['media_type']}\nЖанр: {genre_ru}"
+        
+        # Проверяем, есть ли подкатегория
+        subcat = item['subcategory'] if item['subcategory'] else "Не указана"
+        
+        # Если это фото, подкатегория не нужна
+        if item['media_type'] == 'photo':
+            caption = f"Старая заявка #{item['id']}\nТип: Фото\nЖанр: {genre_ru}"
+        else:
+            caption = f"Старая заявка #{item['id']}\nТип: Видео\nЖанр: {genre_ru}\nПодкатегория: {subcat}"
         
         try:
             if item['media_type'] == 'photo':
