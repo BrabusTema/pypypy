@@ -197,12 +197,14 @@ async def process_genre(cb: types.CallbackQuery, state: FSMContext):
     
     async with db_pool.acquire() as conn:
         # Получаем тип из базы
-        row = await conn.fetchrow("SELECT media_type FROM media WHERE id=$1", media_id)
-        if not row: return await cb.answer("Заявка не найдена.")
+        row = await conn.fetchrow("SELECT media_type, file_id FROM media WHERE id=$1", media_id)
+        if not row: 
+            return await cb.answer("Заявка не найдена.")
+        
         mtype = row['media_type']
+        file_id = row['file_id']
         
         if mtype == "photo":
-            # Для фото сразу одобряем (или ставим на модерацию)
             status = 'approved' if cb.from_user.id == MODERATOR_ID else 'pending'
             await conn.execute("UPDATE media SET genre=$1, status=$2, price=$3 WHERE id=$4", genre, status, PRICE_PHOTO, media_id)
             
@@ -210,14 +212,20 @@ async def process_genre(cb: types.CallbackQuery, state: FSMContext):
                 await conn.execute("UPDATE users SET balance=balance+$1 WHERE tg_id=$2", REWARD_PHOTO, cb.from_user.id)
                 await cb.message.edit_text(f"✅ Фото #{media_id} добавлено! Начислено {REWARD_PHOTO} монет.", reply_markup=None)
             else:
-                # Отправляем модератору...
+                # --- ОТПРАВКА ТЕБЕ НА МОДЕРАЦИЮ ---
+                kb = InlineKeyboardMarkup(inline_keyboard=[[
+                    InlineKeyboardButton(text="✅ Одобрить", callback_data=f"approve:{media_id}"),
+                    InlineKeyboardButton(text="❌ Отклонить", callback_data=f"reject:{media_id}")
+                ]])
+                genre_ru = "Мальчики" if genre == "boys" else "Девочки"
+                caption = f"Заявка #{media_id}\nТип: Фото\nЖанр: {genre_ru}"
+                
+                await bot.send_photo(MODERATOR_ID, file_id, caption=caption, reply_markup=kb)
                 await cb.message.edit_text(f"📤 Фото #{media_id} отправлено на проверку!", reply_markup=None)
-                # (Тут код отправки модератору, как был)
         else:
             # Для видео просто сохраняем жанр и ждем подкатегорию
             await conn.execute("UPDATE media SET genre=$1 WHERE id=$2", genre, media_id)
-            
-            subcats = ["Соло", "Минет", "Секс"] if genre == "girls" else ["Соло", "Минет", "Секс"]
+            subcats = ["Соло", "Пропуск 1", "Пропуск 2"] if genre == "girls" else ["Соло", "Пропуск 3", "Пропуск 4"]
             kb = [[InlineKeyboardButton(text=sub, callback_data=f"set_subcat_{media_id}_{sub}")] for sub in subcats]
             kb.append([InlineKeyboardButton(text="❌ Отмена", callback_data=f"cancel_upload_{media_id}")])
             await cb.message.edit_text(f"Выбери подкатегорию для видео #{media_id}:", reply_markup=InlineKeyboardMarkup(inline_keyboard=kb))
