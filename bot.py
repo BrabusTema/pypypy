@@ -75,6 +75,8 @@ def main_menu_kb():
         [InlineKeyboardButton(text="👤 Мой профиль", callback_data="profile")],
         [InlineKeyboardButton(text="🎬 Смотреть каталог", callback_data="catalog")],
         [InlineKeyboardButton(text="📤 Загрузить контент", callback_data="upload")],
+        [InlineKeyboardButton(text="🎁 Ежедневный бонус", callback_data="daily_bonus")],
+        [InlineKeyboardButton(text="💰 Пополнить баланс (Stars)", callback_data="buy_coins")],
         [InlineKeyboardButton(text="💎 Прайс-лист", callback_data="prices")],
         [InlineKeyboardButton(text="📖 Как это работает", callback_data="guide")],
         [InlineKeyboardButton(text="🆘 Поддержка", callback_data="support")]
@@ -819,7 +821,85 @@ async def admin_pending(cb: types.CallbackQuery):
         except Exception as e:
             await cb.message.answer(f"Ошибка с заявкой #{item['id']}: {e}")
 
+# --- ЕЖЕДНЕВНЫЙ БОНУС ---
+@dp.callback_query(F.data == "daily_bonus")
+async def daily_bonus(cb: types.CallbackQuery):
+    async with db_pool.acquire() as conn:
+        user = await conn.fetchrow("SELECT last_bonus_date FROM users WHERE tg_id=$1", cb.from_user.id)
+        
+        # Получаем текущую дату (без времени)
+        today = asyncio.get_running_loop().time() # Заглушка, используем SQL
+        # Проверяем, получал ли он бонус сегодня
+        has_received = await conn.fetchval("SELECT last_bonus_date = CURRENT_DATE FROM users WHERE tg_id=$1", cb.from_user.id)
+        
+        if has_received:
+            return await cb.answer("❌ Вы уже получали бонус сегодня! Приходите завтра.", show_alert=True)
+        
+        # Начисляем 2 монеты (можешь поменять цифру)
+        BONUS_AMOUNT = 2
+        await conn.execute("UPDATE users SET balance = balance + $1, last_bonus_date = CURRENT_DATE WHERE tg_id=$2", BONUS_AMOUNT, cb.from_user.id)
+        
+    await cb.answer(f"🎁 Вы получили {BONUS_AMOUNT} монеты! Приходите завтра.", show_alert=True)
+    # Обновляем сообщение, чтобы убрать кнопку (опционально)
+    try:
+        await cb.message.edit_reply_markup(reply_markup=main_menu_kb())
+    except:
+        pass
 
+from aiogram.types import LabeledPrice, PreCheckoutQuery
+
+# --- ПОКУПКА ЗВЕЗД (ПОПОЛНЕНИЕ) ---
+@dp.callback_query(F.data == "buy_coins")
+async def buy_coins(cb: types.CallbackQuery):
+    # ВАЖНО: Меняй цены только здесь!
+    # Формат: (звезды, монеты)
+    packs = [
+        (10, 20),   # 10 звезд = 20 монет
+        (50, 120),   # 50 звезд = 60 монет (бонус)
+        (100, 280)  # 100 звезд = 150 монет (максимальный бонус)
+    ]
+    
+    kb = []
+    for stars, coins in packs:
+        kb.append([InlineKeyboardButton(text=f"⭐ {stars} звёзд = 💰 {coins} монет", callback_data=f"pay_{stars}_{coins}")])
+    kb.append([InlineKeyboardButton(text="⬅️ Назад", callback_data="back_to_menu")])
+    
+    await cb.message.edit_text("💰 **Выбери пакет монет:**\n\nЧем больше пакет, тем выгоднее курс!", reply_markup=InlineKeyboardMarkup(inline_keyboard=kb), parse_mode="Markdown")
+
+# --- ОТПРАВКА СЧЕТА ---
+@dp.callback_query(F.data.startswith("pay_"))
+async def send_invoice(cb: types.CallbackQuery):
+    parts = cb.data.split("_")
+    stars = int(parts[1])
+    coins = int(parts[2])
+    
+    await cb.message.answer_invoice(
+        title=f"Покупка {coins} монет",
+        description=f"Вы получите {coins} монет на свой баланс.",
+        payload=f"buy_{coins}_coins",
+        provider_token="", # Для звёзд оставляем пустым!
+        currency="XTR", # Код Telegram Stars
+        prices=[LabeledPrice(label=f"{coins} монет", amount=stars)],
+    )
+    await cb.answer()
+
+# --- ПРОВЕРКА ПЕРЕД ОПЛАТОЙ (ОБЯЗАТЕЛЬНО) ---
+@dp.pre_checkout_query()
+async def pre_checkout(pre_checkout_q: PreCheckoutQuery):
+    await bot.answer_pre_checkout_query(pre_checkout_q.id, ok=True)
+
+# --- УСПЕШНАЯ ОПЛАТА ---
+@dp.message(F.successful_payment)
+async def successful_payment(message: types.Message):
+    payload = message.successful_payment.invoice_payload # "buy_10_coins"
+    coins = int(payload.split("_")[1])
+    stars = message.successful_payment.total_amount
+    
+    async with db_pool.acquire() as conn:
+        await conn.execute("UPDATE users SET balance = balance + $1 WHERE tg_id=$2", coins, message.from_user.id)
+        await conn.execute("INSERT INTO payments(user_id, amount_stars, amount_coins) VALUES($1, $2, $3)", message.from_user.id, stars, coins)
+    
+    await message.answer(f"✅ **Оплата прошла успешно!**\nВам начислено {coins} монет. Спасибо за поддержку! 💎", parse_mode="Markdown")
 
 async def main():
     await init_db()
