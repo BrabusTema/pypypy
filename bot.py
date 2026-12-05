@@ -846,31 +846,63 @@ async def daily_bonus(cb: types.CallbackQuery):
     except:
         pass
 
+
+
+# --- ПОКУПКА ЗВЕЗД (ПОПОЛНЕНИЕ) ---
 from aiogram.types import LabeledPrice, PreCheckoutQuery
 
 # --- ПОКУПКА ЗВЕЗД (ПОПОЛНЕНИЕ) ---
-# --- ТЕСТОВАЯ ПОКУПКА МОНЕТ ---
 @dp.callback_query(F.data == "buy_coins")
-async def buy_coins_test(cb: types.CallbackQuery):
-    # Показываем меню с "пакетами" (без реальной оплаты)
-    kb = InlineKeyboardMarkup(inline_keyboard=[
-        [InlineKeyboardButton(text="⭐ 10 звёзд = 💰 10 монет (ТЕСТ)", callback_data="test_pay_10")],
-        [InlineKeyboardButton(text="⭐ 50 звёзд = 💰 60 монет (ТЕСТ)", callback_data="test_pay_60")],
-        [InlineKeyboardButton(text="⬅️ Назад", callback_data="back_to_menu")]
-    ])
-    await cb.message.edit_text("🧪 **ТЕСТОВЫЙ РЕЖИМ**\nВыбери пакет для проверки:", reply_markup=kb, parse_mode="Markdown")
+async def buy_coins(cb: types.CallbackQuery):
+    # ВАЖНО: Меняй цены только здесь!
+    # Формат: (звезды, монеты)
+    packs = [
+        (10, 20),   # 10 звезд = 10 монет
+        (50, 120),   # 50 звезд = 60 монет (бонус)
+        (100, 280)  # 100 звезд = 150 монет (максимальный бонус)
+    ]
+    
+    kb = []
+    for stars, coins in packs:
+        kb.append([InlineKeyboardButton(text=f"⭐ {stars} звёзд = 💰 {coins} монет", callback_data=f"pay_{stars}_{coins}")])
+    kb.append([InlineKeyboardButton(text="⬅️ Назад", callback_data="back_to_menu")])
+    
+    await cb.message.edit_text("💰 **Выбери пакет монет:**\n\nЧем больше пакет, тем выгоднее курс!", reply_markup=InlineKeyboardMarkup(inline_keyboard=kb), parse_mode="Markdown")
+
+# --- ОТПРАВКА СЧЕТА ---
+@dp.callback_query(F.data.startswith("pay_"))
+async def send_invoice(cb: types.CallbackQuery):
+    parts = cb.data.split("_")
+    stars = int(parts[1])
+    coins = int(parts[2])
+    
+    await cb.message.answer_invoice(
+        title=f"Покупка {coins} монет",
+        description=f"Вы получите {coins} монет на свой баланс.",
+        payload=f"buy_{coins}_coins",
+        provider_token="", # Для звёзд оставляем пустым!
+        currency="XTR", # Код Telegram Stars
+        prices=[LabeledPrice(label=f"{coins} монет", amount=stars)],
+    )
     await cb.answer()
 
-@dp.callback_query(F.data.startswith("test_pay_"))
-async def test_payment(cb: types.CallbackQuery):
-    coins = int(cb.data.split("_")[2])
+# --- ПРОВЕРКА ПЕРЕД ОПЛАТОЙ (ОБЯЗАТЕЛЬНО) ---
+@dp.pre_checkout_query()
+async def pre_checkout(pre_checkout_q: PreCheckoutQuery):
+    await bot.answer_pre_checkout_query(pre_checkout_q.id, ok=True)
+
+# --- УСПЕШНАЯ ОПЛАТА ---
+@dp.message(F.successful_payment)
+async def successful_payment(message: types.Message):
+    payload = message.successful_payment.invoice_payload # "buy_10_coins"
+    coins = int(payload.split("_")[1])
+    stars = message.successful_payment.total_amount
     
     async with db_pool.acquire() as conn:
-        await conn.execute("UPDATE users SET balance = balance + $1 WHERE tg_id=$2", coins, cb.from_user.id)
-        await conn.execute("INSERT INTO payments(user_id, amount_stars, amount_coins) VALUES($1, $2, $3)", cb.from_user.id, 0, coins)
+        await conn.execute("UPDATE users SET balance = balance + $1 WHERE tg_id=$2", coins, message.from_user.id)
+        await conn.execute("INSERT INTO payments(user_id, amount_stars, amount_coins) VALUES($1, $2, $3)", message.from_user.id, stars, coins)
     
-    await cb.answer(f"🧪 ТЕСТ: Начислено {coins} монет!", show_alert=True)
-    await cb.message.edit_text(f"✅ **Тестовая оплата прошла!**\nВам начислено {coins} монет.\n\n*Проверьте баланс в профиле.*", reply_markup=main_menu_kb(), parse_mode="Markdown")
+    await message.answer(f"✅ **Оплата прошла успешно!**\nВам начислено {coins} монет. Спасибо за поддержку! 💎", parse_mode="Markdown")
 
 async def main():
     await init_db()
