@@ -497,6 +497,7 @@ async def admin_panel(message: types.Message):
         [InlineKeyboardButton(text="🔄 Сбросить историю выгрузки", callback_data="admin_reset_export")],
         [InlineKeyboardButton(text="📢 Сделать рассылку", callback_data="admin_broadcast")],
         [InlineKeyboardButton(text="🏆 Топ рефералов", callback_data="admin_refs")]
+        [InlineKeyboardButton(text="⏳ Старые заявки на модерацию", callback_data="admin_pending")]
     ])
     await message.answer("⚙️ **Админ-панель**\nЧто будем делать?", reply_markup=kb, parse_mode="Markdown")
 
@@ -740,6 +741,39 @@ async def show_refs(message: types.Message):
     
     await message.answer(text, parse_mode="Markdown")
 
+
+@dp.callback_query(F.data == "admin_pending")
+async def admin_pending(cb: types.CallbackQuery):
+    if cb.from_user.id != MODERATOR_ID: return
+    
+    async with db_pool.acquire() as conn:
+        items = await conn.fetch("SELECT id, file_id, media_type, genre FROM media WHERE status='pending' ORDER BY id ASC")
+    
+    if not items:
+        return await cb.message.answer("Все заявки уже проверены! 🎉")
+    
+    await cb.message.answer(f"Найдено {len(items)} старых заявок. Отправляю...")
+    
+    for item in items:
+        # Формируем кнопки
+        kb = InlineKeyboardMarkup(inline_keyboard=[[
+            InlineKeyboardButton(text="✅ Одобрить", callback_data=f"approve:{item['id']}"),
+            InlineKeyboardButton(text="❌ Отклонить", callback_data=f"reject:{item['id']}")
+        ]])
+        
+        genre_ru = "Мальчики" if item['genre'] == 'boys' else "Девочки" if item['genre'] == 'girls' else "Не выбран"
+        caption = f"Старая заявка #{item['id']}\nТип: {item['media_type']}\nЖанр: {genre_ru}"
+        
+        try:
+            if item['media_type'] == 'photo':
+                await bot.send_photo(MODERATOR_ID, item['file_id'], caption=caption, reply_markup=kb)
+            else:
+                await bot.send_video(MODERATOR_ID, item['file_id'], caption=caption, reply_markup=kb)
+            await asyncio.sleep(0.5) # Пауза, чтобы не забанили
+        except Exception as e:
+            await cb.message.answer(f"Ошибка с заявкой #{item['id']}: {e}")
+            
+    await cb.answer()
 
 
 
