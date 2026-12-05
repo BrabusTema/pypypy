@@ -34,6 +34,8 @@ class ReportForm(StatesGroup):
     waiting_for_reason = State()
 class AdminReplyForm(StatesGroup):
     waiting_for_reply = State()
+class BroadcastForm(StatesGroup):
+    waiting_for_text = State()
 
 async def init_db():
     global db_pool
